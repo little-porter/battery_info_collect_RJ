@@ -7,7 +7,7 @@
 #define POLYNOMIAL 0xA001   // Modbus CRC-16 polynomial (低字节优先)
 uint16_t crcTable[256];     // CRC-16 table
 
-#define  REG_TABLE_LEN    20
+#define  REG_TABLE_LEN    40
 uint16_t config_reg_table[REG_TABLE_LEN];
 uint16_t data_reg_table[REG_TABLE_LEN];
 uint16_t result_reg_table[REG_TABLE_LEN];
@@ -106,6 +106,26 @@ void modbus_reg_write(uint16_t addr,uint16_t *data,uint16_t num)
 	modbus_reg_data_reverse(write_reg,num);	
 }
 
+void modbus_reg_write_no_reverse(uint16_t addr,uint16_t *data,uint16_t num)
+{
+    uint16_t *write_reg = NULL;
+    if(addr<0x1000){
+        write_reg = &config_reg_table[addr];
+    }else if(addr<0x2000){
+        write_reg = &data_reg_table[addr-0x1000];
+    }else if(addr<0x3000){
+        write_reg = &result_reg_table[addr-0x2000];
+    }else if(addr<0x4000){
+        write_reg = &info_reg_table[addr-0x3000];
+    }else if(addr<0x5000){
+		write_reg = &calibration_reg_table[addr-0x4000];
+	}else{
+        /* 非法地址 */
+        return;
+    }
+    memcpy(write_reg,data,num*2); 
+}
+
 void modbus_reg_read(uint16_t addr,uint16_t *data,uint16_t num)
 {
 	if(num == 0)	return;
@@ -128,6 +148,30 @@ void modbus_reg_read(uint16_t addr,uint16_t *data,uint16_t num)
 	
 	memcpy(temp_reg,read_reg,num*2);
 	modbus_reg_data_reverse(temp_reg,num);
+	memcpy(data,temp_reg,num*2);
+}
+
+void modbus_reg_read_no_reverse(uint16_t addr,uint16_t *data,uint16_t num)
+{
+	if(num == 0)	return;
+	uint16_t *read_reg = NULL;
+	uint16_t temp_reg[REG_TABLE_LEN] = {0};
+    if(addr<0x1000){
+        read_reg = &config_reg_table[addr];
+    }else if(addr<0x2000){
+        read_reg = &data_reg_table[addr-0x1000];
+    }else if(addr<0x3000){
+        read_reg = &result_reg_table[addr-0x2000];
+    }else if(addr<0x4000){
+        read_reg = &info_reg_table[addr-0x3000];
+    }else if(addr<0x5000){
+		read_reg = &calibration_reg_table[addr-0x4000];
+	}else{
+        /* 非法地址 */
+        return;
+    }
+	
+	memcpy(temp_reg,read_reg,num*2);
 	memcpy(data,temp_reg,num*2);
 }
 
@@ -210,10 +254,16 @@ void modbus_write_ack(uint8_t cmd, uint16_t addr,uint16_t num,uint8_t *data)
     }
 	/*校准寄存器访问标识判断*/
 	uint16_t open_flag = 0;
+	uint16_t open_flag1 = 0,open_flag2 = 0;
 	if(addr == 0x4000){
-		open_flag = data[REG_DATA_IDX]<<8 | data[REG_DATA_IDX+1];
+		open_flag1 = ((ack_reg[0]&0xFF)<<8) | ((ack_reg[0]>>8)&0xFF);
+		if(open_flag1 == 1){
+			open_flag = 1;
+		}else{
+			open_flag = data[REG_DATA_IDX]<<8 | data[REG_DATA_IDX+1];
+		}
 	}else{
-		open_flag = ((ack_reg[0]&0xFF)<<8) | ((ack_reg[0]>>8)&0xFF);
+		open_flag = ((calibration_reg_table[0]&0xFF)<<8) | ((calibration_reg_table[0]>>8)&0XFF);
 	}
 	if(addr >= 0x4000 && open_flag != 1){
 		/* 地址不可访问 */

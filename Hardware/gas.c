@@ -10,6 +10,8 @@
 #include "flash.h"
 
 #define GAS_PARAM_SAVE_ADDR 	USER_INFO_START_ADDR
+#define GAS_CONFIG_PARAM_ADDR   GAS_CONFIG_START_ADDR
+
 
 #define gas_smoke_on()	GPIO_SetBits(GPIOC,GPIO_Pin_13)
 #define gas_smoke_off()	GPIO_ResetBits(GPIOC,GPIO_Pin_13)
@@ -19,6 +21,28 @@
 #define GAS_SMOKE_FIFO_SIZE 	10
 #define GAS_H2_FIFO_SIZE 		10
 #define GAS_CO_FIFO_SIZE 		10
+
+
+typedef struct gas_ratio
+{
+	float k_1;
+	float k_2;
+	float k_3;
+	float b_1;
+	float b_2;
+	float b_3;
+}gas_ratio_t;
+
+typedef struct gas_config_param
+{
+	gas_ratio_t co;
+	gas_ratio_t h2;
+	
+}gas_config_param_t;
+
+uint16_t gas_calibration[24] = {0};
+private gas_config_param_t gas_config;
+
 
 gas_info_t gas_info;    
 
@@ -46,61 +70,86 @@ void gas_param_save_flag_reset(void)
 
 void gas_param_set(uint16_t *reg)
 {
-	gas_float_t tem_ratio[4] = {0};
-	for(int i=0; i<8;i=i+2)
+	gas_float_t tem_ratio[14] = {0};
+	for(int i=0; i<28;i=i+2)
 	{
 		tem_ratio[i/2].u16_data[1] = (*(reg+i)>>8) | ((*(reg+i)&0xFF)<<8);
 		tem_ratio[i/2].u16_data[0] = (*(reg+i+1)>>8) | ((*(reg+i+1)&0xFF)<<8);
 	}	
-	gas_info.param.CO.k = tem_ratio[0].f_data;
-	gas_info.param.CO.b = tem_ratio[1].f_data;
-	gas_info.param.H2.k = tem_ratio[2].f_data;
-	gas_info.param.H2.b = tem_ratio[3].f_data;
+	gas_info.param.CO.k = tem_ratio[2].f_data;
+	gas_info.param.CO.b = tem_ratio[3].f_data;
+	gas_info.param.CO.a1 = tem_ratio[4].f_data;
+	gas_info.param.CO.a2= tem_ratio[5].f_data;
+	gas_info.param.CO.a3 = tem_ratio[6].f_data;
+	gas_info.param.CO.a4 = tem_ratio[7].f_data;
+	gas_info.param.H2.k = tem_ratio[8].f_data;
+	gas_info.param.H2.b = tem_ratio[9].f_data;
+	gas_info.param.H2.a1 = tem_ratio[10].f_data;
+	gas_info.param.H2.a2 = tem_ratio[11].f_data;
+	gas_info.param.H2.a3 = tem_ratio[12].f_data;
+	gas_info.param.H2.a4 = tem_ratio[13].f_data;
 }
 
-void gas_param_save(void)
+void gas_config_param_save(void)
 {
-	if(1 == gas_info.param.save_flag)
-	{
-		/*保存参数*/
-		uint8_t reply = 3;
-		gas_param_t read_param = {0};
-		uint16_t *data = (uint16_t *)&gas_info.param;
-		uint16_t len = sizeof(gas_param_t);
-		while((0 != memcmp(&read_param,&gas_info.param,sizeof(gas_param_t))) && (reply--)){
-			flash_erase_one_page(GAS_PARAM_SAVE_ADDR);
-			flash_write(GAS_PARAM_SAVE_ADDR,data,(len+1)/2);
-			flash_read(GAS_PARAM_SAVE_ADDR,(uint8_t *)&read_param,sizeof(gas_param_t));
-		}
-		gas_param_save_flag_reset();
+	/*保存参数*/
+	uint8_t reply = 3;
+	gas_config_param_t config_param = {0};
+	uint16_t *data = (uint16_t *)&gas_config;
+	uint16_t len = sizeof(gas_config_param_t);
+	while((0 != memcmp(&config_param,&gas_config,sizeof(gas_config_param_t))) && (reply--)){
+		flash_erase_one_page(GAS_CONFIG_PARAM_ADDR);
+		flash_write(GAS_CONFIG_PARAM_ADDR,data,(len+1)/2);
+		flash_read(GAS_CONFIG_PARAM_ADDR,(uint8_t *)&config_param,sizeof(gas_config_param_t));
 	}
 
 }
 
+void gas_config_param_init(void)
+{
+	uint32_t param[12]={0},flag = 0;
+	flash_read(GAS_CONFIG_PARAM_ADDR,(uint8_t *)&gas_config,sizeof(gas_config_param_t));
+	memcpy(param,&gas_config,12*sizeof(uint32_t));
+	for(int i=0; i<12; i++){
+		if(param[i] == 0xFFFFFFFF){
+			flag = 1;
+			break;
+		}else{
+			continue;
+		}
+	}
+	
+	if(flag == 1){
+		gas_config.co.k_1 = 0.0f;
+		gas_config.co.k_2 = 0.0f;
+		gas_config.co.k_3 = 0.0f;
+		gas_config.co.b_1 = 0.0f;
+		gas_config.co.b_2 = 0.0f;
+		gas_config.co.b_3 = 0.0f;
+		
+		gas_config.h2.k_1 = 0.0f;
+		gas_config.h2.k_2 = 0.0f;
+		gas_config.h2.k_3 = 0.0f;
+		gas_config.h2.b_1 = 0.0f;
+		gas_config.h2.b_2 = 0.0f;
+		gas_config.h2.b_3 = 0.0f;
+	}else{;}
+	
+}
+
+
 void gas_param_modbus_reg_init(void)
 {
-	uint16_t temp_reg[8] = {0},temp;
-	memcpy(&temp_reg[0],&gas_info.param.CO.k,4);
-	memcpy(&temp_reg[2],&gas_info.param.CO.b,4);
-	memcpy(&temp_reg[4],&gas_info.param.H2.k,4);
-	memcpy(&temp_reg[6],&gas_info.param.H2.b,4);
-	temp = temp_reg[0];
-	temp_reg[0] = temp_reg[1];
-	temp_reg[1] = temp;
+	uint16_t temp_reg[28] = {0},temp;
+	memcpy(&temp_reg[0],&gas_info.param.CO.k,24*2);
 	
-	temp = temp_reg[2];
-	temp_reg[2] = temp_reg[3];
-	temp_reg[3] = temp;
+	for(int i=0;i<28;i=i+2){
+		temp = temp_reg[i];
+		temp_reg[i] = temp_reg[i+1];
+		temp_reg[i+1] = temp;
+	}
 	
-	temp = temp_reg[4];
-	temp_reg[4] = temp_reg[5];
-	temp_reg[5] = temp;
-	
-	temp = temp_reg[6];
-	temp_reg[6] = temp_reg[7];
-	temp_reg[7] = temp;
-	
-	modbus_reg_write(CAlIBRATE_REG_ADDR,temp_reg,8);
+	modbus_reg_write(0x4005,temp_reg,24);
 }
 
 
@@ -318,17 +367,28 @@ void gas_h2_selfcheck(void)
 	}
 }
 
+float    h2_r = 0;
 void gas_h2_calculate(void)
 {
 	uint16_t h2_ad_value = get_h2_ad_value();
 	h2_ad_value = average_filter_uint16_calculate(h2_ad_value,gas_h2_fifo,&gas_h2_fifo_index,GAS_H2_FIFO_SIZE,&gas_h2_fifo_full);
 	float    h2_v = h2_ad_value * 3.3/4095;
-	float    h2_r = 0;
+	
 	uint16_t h2_ppm = 0;
 	if(h2_v)	
 		h2_r = (6.6f-2*h2_v)/h2_v;                  /*h2_v/2 = 3.3/(2+r)*/
-	float    h2 = (float)(gas_info.param.H2.k * pow(h2_r,gas_info.param.H2.b));
-	h2_ppm = (uint16_t)(h2*100);
+	
+//	float    h2 = (float)(gas_info.param.H2.k * pow(h2_r,gas_info.param.H2.b));
+	
+	uint16_t u16_temp = 0,u16_hum;
+	modbus_reg_read(ENV_TEMP_REG_ADDR,&u16_temp,1);
+	modbus_reg_read(HUMIDITY_REG_ADDR,&u16_hum,1);
+	float temp = u16_temp*1.0/100;
+	float hum = u16_hum*1.0/100;
+//	float    h2 = (float)(gas_info.param.H2.k * temp + gas_info.param.H2.b * hum +  gas_info.param.H2.a1)*exp((gas_info.param.H2.a2 * temp + gas_info.param.H2.a3 * hum +  gas_info.param.H2.a4)*h2_r*100);
+	float    h2 = (float)(exp(gas_info.param.H2.k * hum + gas_info.param.H2.b * temp +  gas_info.param.H2.a1))*exp((gas_info.param.H2.a2 * hum + gas_info.param.H2.a3 * temp +  gas_info.param.H2.a4)*h2_r*100);
+	
+	h2_ppm = (uint16_t)(h2);
 	gas_info.h2 = h2;
 	modbus_reg_write(H2_REG_ADDR,&h2_ppm,1);	
 }

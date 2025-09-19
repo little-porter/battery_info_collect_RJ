@@ -35,3 +35,5 @@
 .\output\objects\gxhtc3.o: D:\Keil_v5\ARM\ARMCC\Bin\..\include\stdio.h
 .\output\objects\gxhtc3.o: Hardware\modbus.h
 .\output\objects\gxhtc3.o: D:\Keil_v5\ARM\ARMCC\Bin\..\include\string.h
+.\output\objects\gxhtc3.o: Hardware\flash.h
+.\output\objects\gxhtc3.o: Hardware\app_info.h

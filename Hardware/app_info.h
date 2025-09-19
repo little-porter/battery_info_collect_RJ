@@ -4,6 +4,20 @@
 #include "system.h"
 
 
+/**************************************************************************************************************
+–æ∆¨–≈œ¢ £∫
+	flash page size 2Kb
+STM32F303C8T6
+	flash size : 128Kb
+	SRAM  size : 32Kb
+STM32F303CBT6 °Ã
+	flash size : 256Kb
+	SRAM  size : 40Kb  
+**************************************************************************************************************/
+
+
+
+
 #define FACTORY_APP_START_ADDR		0x08000000			
 #define FACTORY_APP_SIZE			0x7800				//30kb
 #define APP_START_ADDR				(FACTORY_APP_START_ADDR + FACTORY_APP_SIZE)		
@@ -15,6 +29,15 @@
 #define IAP_INFO_SIZE				0x800				//2kb
 #define USER_INFO_START_ADDR		(IAP_INFO_START_ADDR + IAP_INFO_SIZE)
 #define USER_INFO_SIZE				0x800				//2kb
+
+#define GXHTC3_CONFIG_START_ADDR    (USER_INFO_START_ADDR + USER_INFO_SIZE)
+#define GXHTC3_CONFIG_SIZE			0x800				//2Kb
+#define NTC_CONFIG_START_ADDR		(GXHTC3_CONFIG_START_ADDR + GXHTC3_CONFIG_SIZE)	
+#define NTC_CONFIG_SIZE				0x800				//2Kb
+#define GAS_CONFIG_START_ADDR		(NTC_CONFIG_START_ADDR + NTC_CONFIG_SIZE)	
+#define GAS_CONFIG_SIZE				0x800				//2Kb
+
+
 
 #define APP_INFO_OFFSET				0x300
 

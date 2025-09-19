@@ -2,6 +2,7 @@
 #include "crc8.h"
 #include "sysTask.h"
 #include "modbus.h"
+#include "flash.h"
 
 #define GXHTC3_I2C_ADDR		0x70
 #define GXHTC3_READ_ID_CMD	0xEFC8
@@ -12,6 +13,17 @@
 #define GXHTC3_HUTY_TEMP_NO_STRET_NORMAL_MEASURE_CMD	0x58E0
 #define GXHTC3_TEMP_HUTY_NO_STRET_LOW_MEASURE_CMD		0x609C
 #define GXHTC3_HUTY_TEMP_NO_STRET_LOW_MEASURE_CMD		0x401A
+
+
+#define GXHTC3_CONFIG_PARAM_ADDR  		GXHTC3_CONFIG_START_ADDR
+#define GXHTC3_CONFIG_TEMP_K_H_REG		0x4021
+#define GXHTC3_CONFIG_TEMP_K_L_REG		0x4022
+#define GXHTC3_CONFIG_TEMP_B_H_REG		0x4023
+#define GXHTC3_CONFIG_TEMP_B_L_REG		0x4024
+#define GXHTC3_CONFIG_HUM_K_H_REG		0x4025
+#define GXHTC3_CONFIG_HUM_K_L_REG		0x4026
+#define GXHTC3_CONFIG_HUM_B_H_REG		0x4027
+#define GXHTC3_CONFIG_HUM_B_L_REG		0x4028
 
 
 typedef enum _GXHTC3_status
@@ -47,9 +59,94 @@ typedef enum _GXHTC3_process
 	GXHTC3_PROCESS_WORK,
 }GXHTC3_process_t;
 
+typedef struct _GXHTC3_config_param
+{
+	float temperature_k;
+	float temperature_b;
+	float humidity_k;
+	float humidity_b;
+	
+}GXHTC3_config_param_t;
+
+
 
 private GXHTC3_process_t GXHTC3_process = GXHTC3_PROCESS_INIT;
 private GXHTC3_device_t GXHTC3_device;
+
+/*校准系数*/
+uint16_t GXHTC3_calibration_table[8] = {0};
+private GXHTC3_config_param_t GXHTC3_config = {0};
+
+
+
+
+void GXHTC3_config_param_save(void)
+{
+	/*保存参数*/
+	uint8_t reply = 3;
+	GXHTC3_config_param_t config_param = {0};
+	uint16_t *data = (uint16_t *)&GXHTC3_config;
+	uint16_t len = sizeof(GXHTC3_config_param_t);
+	while((0 != memcmp(&config_param,&GXHTC3_config,sizeof(GXHTC3_config_param_t))) && (reply--)){
+		flash_erase_one_page(GXHTC3_CONFIG_PARAM_ADDR);
+		flash_write(GXHTC3_CONFIG_PARAM_ADDR,data,(len+1)/2);
+		flash_read(GXHTC3_CONFIG_PARAM_ADDR,(uint8_t *)&config_param,sizeof(GXHTC3_config_param_t));
+	}	
+}
+
+void GXHTC3_config_param_init(void)
+{
+	uint32_t t_k = 0,t_b = 0,h_k = 0, h_b = 0;
+	flash_read(GXHTC3_CONFIG_PARAM_ADDR,(uint8_t *)&GXHTC3_config,sizeof(GXHTC3_config_param_t));
+	memcpy(&t_k,&GXHTC3_config.temperature_k,sizeof(uint32_t));
+	memcpy(&t_b,&GXHTC3_config.temperature_b,sizeof(uint32_t));
+	memcpy(&h_k,&GXHTC3_config.humidity_k,sizeof(uint32_t));
+	memcpy(&h_b,&GXHTC3_config.humidity_b,sizeof(uint32_t));
+	
+	
+	
+	if((t_k == 0xFFFFFFFF) || (t_b == 0xFFFFFFFF) || (h_b == 0xFFFFFFFF) || (h_b == 0xFFFFFFFF)){		//判断
+		GXHTC3_config.temperature_k = 1.0f;
+		GXHTC3_config.temperature_b = 0.0f;
+		GXHTC3_config.humidity_k = 1.0f;
+		GXHTC3_config.humidity_b = 0.0f;
+		GXHTC3_config_param_save();
+	}else{;}
+	
+	modbus_reg_write(GXHTC3_CONFIG_TEMP_K_H_REG,(uint16_t *)&GXHTC3_config.temperature_k,1);
+	modbus_reg_write(GXHTC3_CONFIG_TEMP_K_L_REG,((uint16_t *)&GXHTC3_config.temperature_k)+1,1);
+	modbus_reg_write(GXHTC3_CONFIG_TEMP_B_H_REG,(uint16_t *)&GXHTC3_config.temperature_b,1);
+	modbus_reg_write(GXHTC3_CONFIG_TEMP_B_L_REG,((uint16_t *)&GXHTC3_config.temperature_b)+1,1);
+		
+	modbus_reg_write(GXHTC3_CONFIG_HUM_K_H_REG,(uint16_t *)&GXHTC3_config.humidity_k,1);
+	modbus_reg_write(GXHTC3_CONFIG_HUM_K_L_REG,((uint16_t *)&GXHTC3_config.humidity_k)+1,1);
+	modbus_reg_write(GXHTC3_CONFIG_HUM_B_H_REG,(uint16_t *)&GXHTC3_config.humidity_b,1);
+	modbus_reg_write(GXHTC3_CONFIG_HUM_B_L_REG,((uint16_t *)&GXHTC3_config.humidity_b)+1,1);
+		
+	modbus_reg_read_no_reverse(GXHTC3_CONFIG_TEMP_K_H_REG,GXHTC3_calibration_table,8);
+	
+}
+
+void GXHTC3_calibration_check(void)
+{
+	uint16_t calibration[8] = {0};
+	modbus_reg_read_no_reverse(GXHTC3_CONFIG_TEMP_K_H_REG,calibration,8);
+	if(0 != memcmp(GXHTC3_calibration_table,calibration,sizeof(uint16_t)*8)){
+		memcpy(GXHTC3_calibration_table,calibration,sizeof(uint16_t)*8);
+		modbus_reg_read(GXHTC3_CONFIG_TEMP_K_H_REG,(uint16_t *)&GXHTC3_config.temperature_k,1);
+		modbus_reg_read(GXHTC3_CONFIG_TEMP_K_L_REG,((uint16_t *)&GXHTC3_config.temperature_k)+1,1);
+		modbus_reg_read(GXHTC3_CONFIG_TEMP_B_H_REG,(uint16_t *)&GXHTC3_config.temperature_b,1);
+		modbus_reg_read(GXHTC3_CONFIG_TEMP_B_L_REG,((uint16_t *)&GXHTC3_config.temperature_b)+1,1);
+		
+		modbus_reg_read(GXHTC3_CONFIG_HUM_K_H_REG,(uint16_t *)&GXHTC3_config.humidity_k,1);
+		modbus_reg_read(GXHTC3_CONFIG_HUM_K_L_REG,((uint16_t *)&GXHTC3_config.humidity_k)+1,1);
+		modbus_reg_read(GXHTC3_CONFIG_HUM_B_H_REG,(uint16_t *)&GXHTC3_config.humidity_b,1);
+		modbus_reg_read(GXHTC3_CONFIG_HUM_B_L_REG,((uint16_t *)&GXHTC3_config.humidity_b)+1,1);
+		GXHTC3_config_param_save();
+	}else{;}	
+	
+}
+
 
 
 /**************************************************************************************************************
@@ -150,6 +247,9 @@ uint8_t GXHTC3_device_read_temp_huty_value(GXHTC3_device_t *GXHTC3_dev)
 	GXHTC3_dev->temperature_value = ((float)GXHTC3_dev->temperature)/65536*175-45;
 	GXHTC3_dev->humidity_value = ((float)GXHTC3_dev->humidity)/65536*100;
 	
+	GXHTC3_dev->temperature_value = GXHTC3_dev->temperature_value*GXHTC3_config.temperature_k + GXHTC3_config.temperature_b;
+	GXHTC3_dev->humidity_value = GXHTC3_dev->humidity_value*GXHTC3_config.humidity_k + GXHTC3_config.humidity_b;
+	
 	int16_t reg_temp = (int16_t)(GXHTC3_dev->temperature_value*100);
 	int16_t reg_hum = (int16_t)(GXHTC3_dev->humidity_value*100);
 	modbus_reg_write(ENV_TEMP_REG_ADDR,(uint16_t *)&reg_temp,1);
@@ -217,6 +317,7 @@ void GXHTC3_device_init(GXHTC3_device_t *GXHTC3_dev)
 	si2c_device_init(si2c_dev);
 	
 	GXHTC3_process = GXHTC3_PROCESS_SELFCHECK;
+	
 }
 
 /**************************************************************************************************************
@@ -287,12 +388,14 @@ void GXHTC3_task_callback(void *param)
 	switch(GXHTC3_process)
 	{
 		case GXHTC3_PROCESS_INIT:
+			GXHTC3_config_param_init();
 			GXHTC3_device_init(GXHTC3_dev);
 			break;
 		case GXHTC3_PROCESS_SELFCHECK:
 			GXHTC3_device_selfcheck(GXHTC3_dev);
 			break;
 		case GXHTC3_PROCESS_WORK:
+			GXHTC3_calibration_check();
 			GXHTC3_device_work(GXHTC3_dev);
 			break;
 		default:

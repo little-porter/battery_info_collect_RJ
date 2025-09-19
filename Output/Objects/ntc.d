@@ -43,3 +43,5 @@
 .\output\objects\ntc.o: D:\Keil_v5\ARM\ARMCC\Bin\..\include\stdarg.h
 .\output\objects\ntc.o: Hardware\modbus.h
 .\output\objects\ntc.o: Hardware\average_filter.h
+.\output\objects\ntc.o: Hardware\flash.h
+.\output\objects\ntc.o: Hardware\app_info.h

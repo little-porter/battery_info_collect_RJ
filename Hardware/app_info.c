@@ -2,12 +2,12 @@
 
 
 
-const char *app_name = "电池信息采集软件";
+const char *app_name = "batteryInfoCollectSoftware";
 
 const app_info_t bsp_app_info __attribute__((at(FACTORY_APP_START_ADDR+APP_INFO_OFFSET))) = {
 	.version = {2025,7,25,0,0,0},
-	.name = "电池信息采集软件",
-	.describe = "天微电子——锂电",
+	.name = "batteryInfoCollectSoftware",
+	.describe = "TW-LithiumBatteryTeam",
 };
 
 

@@ -23,11 +23,15 @@ typedef union _gas_float
 
 
 
-typedef struct _gas_ratio
-{
-	float k;
-	float b;
-}gas_ratio_t;
+//typedef struct _gas_ratio
+//{
+//	float k;
+//	float b;
+//	float a1;
+//	float a2;
+//	float a3;
+//	float a4;
+//}gas_ratio_t;
 
 typedef struct _gas_param
 {

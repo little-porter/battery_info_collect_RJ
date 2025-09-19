@@ -2,6 +2,8 @@
 #include "adc.h"
 #include "modbus.h"
 #include "average_filter.h"
+#include "flash.h"
+#include "app_info.h"
 
 #define NTC_TEMP_TABLE		0
 #define NTC_RES_TABLE		1
@@ -9,6 +11,12 @@
 #define NTC_TABLE_SIZE  	181
 #define NTC_FIFO_SIZE		5
 
+#define NTC_CONFIG_PARAM_ADDR  	NTC_CONFIG_START_ADDR
+#define NTC_TEMPERTURE_REG		BAT_TEMP_REG_ADDR
+#define NTC_CONFIG_K_H_REG		0x401D
+#define NTC_CONFIG_K_L_REG		0x401E
+#define NTC_CONFIG_B_H_REG		0x401F
+#define NTC_CONFIG_B_L_REG		0x4020
 
 typedef enum _ntc_process
 {
@@ -16,6 +24,15 @@ typedef enum _ntc_process
 	NTC_SELFCHECK,
 	NTC_CHECK,
 }ntc_process_t;
+
+typedef struct _ntc_config_param
+{
+	float k;
+	float b;
+	
+}ntc_config_param_t;
+
+
 
 
 static float NTC_temperture = 0;
@@ -25,6 +42,8 @@ static uint8_t full_flag = 0;
 
 private ntc_process_t ntc_process = NTC_INIT;
 
+private uint16_t ntc_calibration[4] = {0};
+private ntc_config_param_t ntc_config;
 
 /**************************************************************************************************************
 	NTC阻值——温度关系表
@@ -63,6 +82,58 @@ const float NTC_table[2][NTC_TABLE_SIZE] = {
 	0.440 , 0.428,   0.416,   0.405 , 0.395,   0.384,   0.374,   0.364,   0.355,   0.345,
 	0.337}
 };
+
+void NTC_config_param_save(void)
+{
+	/*保存参数*/
+	uint8_t reply = 3;
+	ntc_config_param_t config_param = {0};
+	uint16_t *data = (uint16_t *)&ntc_config;
+	uint16_t len = sizeof(ntc_config_param_t);
+	while((0 != memcmp(&config_param,&ntc_config,sizeof(ntc_config_param_t))) && (reply--)){
+		flash_erase_one_page(NTC_CONFIG_PARAM_ADDR);
+		flash_write(NTC_CONFIG_PARAM_ADDR,data,(len+1)/2);
+		flash_read(NTC_CONFIG_PARAM_ADDR,(uint8_t *)&config_param,sizeof(ntc_config_param_t));
+	}	
+}
+
+
+void NTC_config_param_init(void)
+{
+	uint32_t k = 0,b = 0;
+	flash_read(NTC_CONFIG_PARAM_ADDR,(uint8_t *)&ntc_config,sizeof(ntc_config_param_t));
+	memcpy(&k,&ntc_config.k,sizeof(uint32_t));
+	memcpy(&b,&ntc_config.b,sizeof(uint32_t));
+	
+	if((k == 0xFFFFFFFF) || (b == 0xFFFFFFFF)){		//判断
+		ntc_config.k = 1.0f;
+		ntc_config.b = 0.0f;
+		NTC_config_param_save();
+	}else{;}
+	
+	modbus_reg_write(NTC_CONFIG_K_L_REG,(uint16_t *)&ntc_config.k,1);
+	modbus_reg_write(NTC_CONFIG_K_H_REG,((uint16_t *)&ntc_config.k)+1,1);
+	modbus_reg_write(NTC_CONFIG_B_L_REG,(uint16_t *)&ntc_config.b,1);
+	modbus_reg_write(NTC_CONFIG_B_H_REG,((uint16_t *)&ntc_config.b)+1,1);
+		
+	modbus_reg_read_no_reverse(NTC_CONFIG_K_H_REG,ntc_calibration,4);
+}
+
+void NTC_calibration_check(void)
+{
+	uint16_t calibration[4] = {0};
+	modbus_reg_read_no_reverse(NTC_CONFIG_K_H_REG,calibration,4);
+	if(0 != memcmp(calibration,ntc_calibration,sizeof(uint16_t)*4)){
+		memcpy(ntc_calibration,calibration,sizeof(uint16_t)*4);
+		modbus_reg_read(NTC_CONFIG_K_L_REG,(uint16_t *)&ntc_config.k,1);
+		modbus_reg_read(NTC_CONFIG_K_H_REG,((uint16_t *)&ntc_config.k)+1,1);
+		modbus_reg_read(NTC_CONFIG_B_L_REG,(uint16_t *)&ntc_config.b,1);
+		modbus_reg_read(NTC_CONFIG_B_H_REG,((uint16_t *)&ntc_config.b)+1,1);
+		NTC_config_param_save();
+	}else{;}	
+}
+
+
 
 /**************************************************************************************************************
 	NTC温度计算
@@ -139,6 +210,7 @@ void NTC_check(void)
 {
 	float r = 0,temp = 0;
 	uint16_t temperture = 0;
+	int16_t  i_temperture = 0;
 	uint16_t ntc_ad = get_ntc_ad_value();	//获取ADC值
 	ntc_ad = average_filter_uint16_calculate(ntc_ad,NTC_average_fifo,&NTC_fifo_index,NTC_FIFO_SIZE,&full_flag);
 	
@@ -151,9 +223,11 @@ void NTC_check(void)
 	}
 	
 	temp = NTC_temperture_calculate(r);		//计算温度
+	temp = ntc_config.k*temp + ntc_config.b;
 	
-	temperture = (uint16_t)(temp * 100);	//温度保留两位小数
-	modbus_reg_write(BAT_TEMP_REG_ADDR,&temperture,1);
+	i_temperture = (int16_t)(temp * 100);	//温度保留两位小数
+	memcpy(&temperture,&i_temperture,2);
+	modbus_reg_write(NTC_TEMPERTURE_REG,&temperture,1);
 }
 
 
@@ -166,12 +240,14 @@ void NTC_task_callback(void *param)
 	switch(ntc_process)
 	{
 		case NTC_INIT:
+			NTC_config_param_init();
 			NTC_init();
 			break;
 		case NTC_SELFCHECK:
 			NTC_selfcheck();
 			break;
 		case NTC_CHECK:
+			NTC_calibration_check();
 			NTC_check();
 			break;
 		default:
